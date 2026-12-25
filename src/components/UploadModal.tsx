@@ -393,7 +393,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
 
   if (stage === 'preview') {
     return (
-      <div className="absolute inset-0 z-40 flex flex-col bg-neutral-950" data-testid="upload-preview">
+      <div className="absolute inset-0 z-[60] flex flex-col bg-neutral-950" data-testid="upload-preview">
         <div className="flex items-center gap-3 border-b border-white/10 px-4 py-3">
           <button onClick={retake} aria-label="Назад к камере">
             <ArrowLeft className="h-6 w-6 text-white" />
@@ -452,7 +452,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
   const busy = recording || countdown !== null;
 
   return (
-    <div className="absolute inset-0 z-40 overflow-hidden bg-black" data-testid="camera-screen">
+    <div className="absolute inset-0 z-[60] overflow-hidden bg-black" data-testid="camera-screen">
       <video
         ref={liveRef}
         autoPlay
@@ -504,7 +504,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
       </button>
 
       {notice && (
-        <p className="absolute inset-x-6 top-16 rounded-xl bg-black/70 px-3 py-2 text-center text-sm text-white" role="alert">{notice}</p>
+        <p className="absolute left-4 right-16 top-16 rounded-xl bg-black/70 px-3 py-2 text-center text-sm text-white" role="alert">{notice}</p>
       )}
 
       {/* Right: tools */}

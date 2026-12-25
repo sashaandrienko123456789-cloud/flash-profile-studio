@@ -36,3 +36,5 @@ use the editor.
 - Uploaded videos go to Cloudinary (config and link helpers in `src/lib/cloudinary.ts`); Cloud storage holds only avatars and banners. Why: owner's choice for smooth playback.
 - Every feed uses `SwipeFeed` + `VideoCard`, with sound state in `src/lib/sound.ts` and tap rules in `src/lib/taps.ts`. Why: one player behaviour everywhere.
 - Styling keeps the source's raw Tailwind colour utilities instead of semantic tokens. Why: preserves the imported design.
+- A video's colour filter is kept as an `fx` query parameter on its `video_url` (`src/lib/filters.ts`) and applied as a CSS filter wherever the video or its cover is shown. Why: no schema change, and every feed gets it from the link.
+- Recording length rules live in `src/lib/recording.ts`; built-in sounds are CDN assets listed in `src/lib/tracks.ts`. Why: one place for the limits and the track list.
