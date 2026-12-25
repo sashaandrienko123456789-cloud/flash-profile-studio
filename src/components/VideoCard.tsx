@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bookmark, Check, Heart, MessageCircle, Music2, Play, Plus } from 'lucide-react';
 import { formatCount } from '@/lib/format';
 import { coverUrl, playbackUrl } from '@/lib/cloudinary';
+import { filterCss } from '@/lib/filters';
 import { setMuted, useMuted } from '@/lib/sound';
 import { createTapHandler } from '@/lib/taps';
 import type { Video } from '@/lib/types';
@@ -142,6 +143,7 @@ export default function VideoCard({
   const showFollowBadge = !isOwn && (followAnim !== 'idle' || !following);
   const parts = (video.description ?? '').split(/(#[^\s#]+)/g);
   const poster = video.thumb_url ?? coverUrl(video.video_url) ?? undefined;
+  const css = filterCss(video.video_url);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-black" data-testid="video-card" data-active={active}>
@@ -166,6 +168,7 @@ export default function VideoCard({
         onLoadedMetadata={(event) => setLandscape(event.currentTarget.videoWidth > event.currentTarget.videoHeight)}
         onResize={(event) => setLandscape(event.currentTarget.videoWidth > event.currentTarget.videoHeight)}
         className={`absolute inset-0 h-full w-full ${landscape ? 'object-contain' : 'object-cover'}`}
+        style={css ? { filter: css } : undefined}
       />
 
       <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-linear-to-b from-black/50 to-transparent" />
