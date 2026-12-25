@@ -1,0 +1,12 @@
+[
+  {"capability": "code", "source": "code archive of a Lovable TanStack Start project (Flash)", "outcome": "migrate", "status": "verified", "next_action": "none"},
+  {"capability": "schema", "source": "drizzle/migrations in the archive", "outcome": "migrate", "status": "verified", "next_action": "none"},
+  {"capability": "records", "source": "previous project's database (not exported)", "outcome": "migrate", "status": "pending", "next_action": "user exports application tables as CSV/JSON; demo rows are in place meanwhile"},
+  {"capability": "auth identities", "source": "previous project's email/password accounts", "outcome": "migrate", "status": "pending", "next_action": "user exports users with emails and original ids; new sign-ups work meanwhile"},
+  {"capability": "authorization", "source": "RLS policies in the migrations", "outcome": "migrate", "status": "verified", "next_action": "none"},
+  {"capability": "uploaded file bytes", "source": "private bucket user-media (avatars, banners)", "outcome": "migrate", "status": "pending", "next_action": "user provides the stored files; bucket and policies exist"},
+  {"capability": "external providers", "source": "Cloudinary (unsigned preset, video upload from the browser)", "outcome": "preserved", "status": "preserved; in-app upload form not exercised", "next_action": "none"},
+  {"capability": "public endpoints / callbacks / webhooks / schedules", "source": "none in source", "outcome": "n/a", "status": "verified", "next_action": "none"},
+  {"capability": "secrets", "source": "only public backend URL and key", "outcome": "replaced by this project's Lovable Cloud", "status": "verified", "next_action": "none"},
+  {"capability": "verification", "source": "browser checks", "outcome": "feed and profile screen checked", "status": "feed loads with demo videos; new profile screen checked with sample data; sign-up, sign-in and upload not exercised", "next_action": "check signed-in flows"}
+]
