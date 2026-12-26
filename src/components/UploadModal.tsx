@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Grid3x3, Images, LoaderCircle, Music, Pause, Play, SwitchCamera, Timer, Upload, X, Zap } from 'lucide-react';
+import { ArrowLeft, Check, Grid3x3, Images, LoaderCircle, Music, Pause, Play, SwitchCamera, Timer, Upload, Volume2, X, Zap } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { MAX_UPLOAD_SIZE } from '@/lib/storage';
 import { uploadVideoToCloudinary } from '@/lib/cloudinary';
 import { VIDEO_FILTERS, withFilter, type VideoFilterId } from '@/lib/filters';
 import { DURATION_OPTIONS, TIMER_DELAYS, formatClock, isVideoLengthAllowed, recordLimit, shouldStopRecording } from '@/lib/recording';
-import { BUILT_IN_TRACKS, type Sound } from '@/lib/tracks';
+import { followVideo } from '@/lib/sound';
+import { BUILT_IN_TRACKS, withVolume, type Sound } from '@/lib/tracks';
 
 type Props = {
   profileId: string;
@@ -52,6 +53,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
   const [filter, setFilter] = useState<VideoFilterId>('original');
   const [sound, setSound] = useState<Sound | null>(null);
   const [soundOpen, setSoundOpen] = useState(false);
+  const [volume, setVolume] = useState(100);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -70,7 +72,8 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
   const discardRef = useRef(false);
   const startedAtRef = useRef(0);
   const tickRef = useRef<number | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement>(null);
+  const musicRef = useRef<HTMLAudioElement>(null);
   const trackAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const ownSoundUrlRef = useRef<string | null>(null);
@@ -157,8 +160,6 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
   function stopTrackAudio() {
     trackAudioRef.current?.pause();
     trackAudioRef.current = null;
-    void audioCtxRef.current?.close().catch(() => undefined);
-    audioCtxRef.current = null;
   }
 
   function stopPreviewAudio() {
@@ -167,36 +168,41 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
     setPreviewingId(null);
   }
 
-  /** Runs inside the tap, so the phone lets the chosen track play once recording starts. */
-  function prepareSound(): MediaStreamTrack | null {
-    if (!sound) return null;
-    try {
-      const context = new AudioContext();
-      const element = new Audio(sound.url);
-      element.loop = true;
-      const source = context.createMediaElementSource(element);
-      const output = context.createMediaStreamDestination();
-      source.connect(output);
-      source.connect(context.destination);
-      void context.resume();
-      void element
-        .play()
-        .then(() => {
-          if (!recordingRef.current) {
-            element.pause();
-            element.currentTime = 0;
-          }
-        })
-        .catch(() => undefined);
-      audioCtxRef.current = context;
-      trackAudioRef.current = element;
-      return output.stream.getAudioTracks()[0] ?? null;
-    } catch {
-      return null;
-    }
+  /**
+   * Runs inside the tap, so the phone lets the chosen track play once recording starts.
+   * The track is only heard while filming; it stays a separate layer, so it can be replaced before publishing.
+   */
+  function prepareSound() {
+    if (!sound) return;
+    const element = new Audio(sound.url);
+    element.loop = true;
+    void element
+      .play()
+      .then(() => {
+        if (!recordingRef.current) {
+          element.pause();
+          element.currentTime = 0;
+        }
+      })
+      .catch(() => undefined);
+    trackAudioRef.current = element;
   }
 
-  const soundTrackRef = useRef<MediaStreamTrack | null>(null);
+  // Preview: the chosen track plays in step with the video.
+  useEffect(() => {
+    const video = previewVideoRef.current;
+    const audio = musicRef.current;
+    if (stage !== 'preview' || !video || !audio || !sound) return;
+    const link = followVideo(video, audio);
+    return () => {
+      link.dispose();
+      audio.pause();
+    };
+  }, [stage, sound, previewUrl]);
+
+  useEffect(() => {
+    if (musicRef.current) musicRef.current.volume = volume / 100;
+  }, [volume, sound, stage]);
 
   function pressRecord() {
     if (recording) {
@@ -211,7 +217,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
     if (!streamRef.current) return;
     setNotice(null);
     stopPreviewAudio();
-    soundTrackRef.current = prepareSound();
+    prepareSound();
     if (timerDelay > 0) setCountdown(timerDelay);
     else beginRecording();
   }
@@ -223,8 +229,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
       stopTrackAudio();
       return;
     }
-    const audioTracks = soundTrackRef.current ? [soundTrackRef.current] : camera.getAudioTracks();
-    const stream = new MediaStream([...camera.getVideoTracks(), ...audioTracks]);
+    const stream = new MediaStream([...camera.getVideoTracks(), ...camera.getAudioTracks()]);
     const mimeType = RECORDER_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
     let recorder: MediaRecorder;
     try {
@@ -340,23 +345,34 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
     void element.play().catch(() => setPreviewingId(null));
   }
 
-  function pickSound(next: Sound | null) {
+  function openSoundSheet() {
+    previewVideoRef.current?.pause();
+    setNotice(null);
+    setSoundOpen(true);
+  }
+
+  function closeSoundSheet() {
     stopPreviewAudio();
-    setSound(next);
     setSoundOpen(false);
+    void previewVideoRef.current?.play().catch(() => undefined);
+  }
+
+  function pickSound(next: Sound | null) {
+    setSound(next);
+    closeSoundSheet();
   }
 
   function chooseOwnSound(file: File | undefined) {
     if (!file) return;
     if (!file.type.startsWith('audio/')) {
       setNotice('Выберите аудиофайл.');
-      setSoundOpen(false);
+      closeSoundSheet();
       return;
     }
     if (ownSoundUrlRef.current) URL.revokeObjectURL(ownSoundUrlRef.current);
     const url = URL.createObjectURL(file);
     ownSoundUrlRef.current = url;
-    pickSound({ id: 'own', name: file.name.replace(/\.[^.]+$/, '') || 'Мой звук', url });
+    pickSound({ id: 'own', name: file.name.replace(/\.[^.]+$/, '') || 'Мой звук', url, file });
   }
 
   function retake() {
@@ -373,12 +389,15 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
     try {
       setProgress(0);
       const uploadedUrl = await uploadVideoToCloudinary(videoFile, setProgress);
+      // A track from the phone is uploaded next to the video; built-in tracks already have a link.
+      const trackUrl = sound ? (sound.file ? await uploadVideoToCloudinary(sound.file) : sound.url) : null;
       const { error: insertError } = await supabase.from('videos').insert({
         user_id: profileId,
         video_url: withFilter(uploadedUrl, filter),
         thumb_url: null,
         description: description.trim(),
         music_name: sound?.name ?? 'Оригинальный звук',
+        audio_url: trackUrl ? withVolume(trackUrl, volume) : null,
       });
       if (insertError) throw insertError;
       onUploaded();
@@ -390,6 +409,75 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
       setProgress(0);
     }
   }
+
+  const soundSheet = soundOpen && (
+    <div className="absolute inset-0 z-10 flex flex-col justify-end bg-black/50" onClick={closeSoundSheet} data-testid="sound-sheet">
+      <div className="max-h-[75%] overflow-y-auto rounded-t-2xl bg-neutral-900 px-4 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-4 animate-[slideUp_0.25s_ease-out]" onClick={(event) => event.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between">
+          <p className="text-base font-bold text-white">Звук</p>
+          <button onClick={closeSoundSheet} aria-label="Закрыть выбор звука">
+            <X className="h-5 w-5 text-neutral-400" />
+          </button>
+        </div>
+
+        {sound && (
+          <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs text-emerald-300">Сейчас выбран</p>
+              <p className="truncate text-sm font-semibold text-white" data-testid="current-sound">{sound.name}</p>
+            </div>
+            <button onClick={() => pickSound(null)} className="rounded-full bg-neutral-800 px-3 py-1.5 text-xs font-bold text-white">
+              Убрать звук
+            </button>
+          </div>
+        )}
+
+        <ul className="space-y-2">
+          {BUILT_IN_TRACKS.map((track) => {
+            const chosen = sound?.id === track.id;
+            return (
+              <li key={track.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl bg-neutral-800 px-3 py-2.5">
+                <button
+                  onClick={() => togglePreview(track)}
+                  aria-label={previewingId === track.id ? `Остановить «${track.name}»` : `Прослушать «${track.name}»`}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-black"
+                >
+                  {previewingId === track.id ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                </button>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">{track.name}</p>
+                  <p className="truncate text-xs text-neutral-400">{track.mood} · 30 с</p>
+                </div>
+                <button
+                  onClick={() => pickSound(track)}
+                  aria-label={`${chosen ? 'Выбран' : sound ? 'Заменить на' : 'Выбрать'} «${track.name}»`}
+                  className={`flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold text-white ${chosen ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                >
+                  {chosen && <Check className="h-3.5 w-3.5" />}
+                  {chosen ? 'Выбран' : sound ? 'Заменить' : 'Выбрать'}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+
+        <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-600 py-3 text-sm font-semibold text-white">
+          <Upload className="h-4 w-4" />
+          Загрузить аудио с телефона
+          <input
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            data-testid="sound-input"
+            onChange={(event) => {
+              chooseOwnSound(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  );
 
   if (stage === 'preview') {
     return (
@@ -405,21 +493,55 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-4">
-          <div className="mx-auto aspect-[9/14] max-h-[46vh] overflow-hidden rounded-2xl bg-black">
-            {previewUrl && (
-              <video src={previewUrl} controls loop playsInline autoPlay muted className="h-full w-full object-contain" style={{ filter: filterStyle }} />
-            )}
-          </div>
-
-          <div className="mt-4 flex items-center gap-2 rounded-xl bg-neutral-900 px-3 py-2.5 text-sm text-white">
+          <button
+            onClick={() => !saving && openSoundSheet()}
+            data-testid="preview-sound"
+            className="mx-auto mb-3 flex h-10 max-w-full items-center gap-2 rounded-full bg-neutral-900 px-4 text-sm font-semibold text-white"
+          >
             <Music className="h-4 w-4 shrink-0 text-rose-400" />
-            <span className="min-w-0 flex-1 truncate" data-testid="preview-sound">{sound?.name ?? 'Оригинальный звук'}</span>
+            <span className="min-w-0 truncate">{sound ? sound.name : 'Добавить звук'}</span>
             {filter !== 'original' && (
-              <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-xs text-neutral-300">
+              <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-xs font-normal text-neutral-300">
                 {VIDEO_FILTERS.find((item) => item.id === filter)?.label}
               </span>
             )}
+          </button>
+
+          <div className="mx-auto aspect-[9/14] max-h-[46vh] overflow-hidden rounded-2xl bg-black">
+            {previewUrl && (
+              <video
+                ref={previewVideoRef}
+                src={previewUrl}
+                controls
+                loop
+                playsInline
+                autoPlay
+                muted={Boolean(sound)}
+                data-testid="preview-video"
+                className="h-full w-full object-contain"
+                style={{ filter: filterStyle }}
+              />
+            )}
           </div>
+          {sound && <audio ref={musicRef} src={sound.url} loop preload="auto" data-testid="preview-music" />}
+
+          {sound && (
+            <label className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl bg-neutral-900 px-3 py-2.5 text-sm text-white">
+              <Volume2 className="h-4 w-4 text-rose-400" />
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={volume}
+                onChange={(event) => setVolume(Number(event.target.value))}
+                aria-label="Громкость музыки"
+                className="w-full accent-rose-500"
+              />
+              <span className="w-9 text-right text-xs tabular-nums text-neutral-300">{volume}%</span>
+            </label>
+          )}
+          {sound && <p className="mt-1.5 text-xs text-neutral-500">Музыка заменяет звук самого видео.</p>}
+          {notice && <p className="mt-3 text-sm text-rose-400" role="alert">{notice}</p>}
 
           <label className="mb-1.5 mt-4 block text-sm font-medium text-neutral-300" htmlFor="upload-description">Описание</label>
           <textarea
@@ -444,6 +566,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
             {saving ? (progress < 100 ? `Загрузка видео… ${progress}%` : 'Публикуем…') : 'Опубликовать видео'}
           </button>
         </div>
+        {soundSheet}
       </div>
     );
   }
@@ -496,7 +619,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
         <X className="h-6 w-6 text-white" />
       </button>
       <button
-        onClick={() => !busy && setSoundOpen(true)}
+        onClick={() => !busy && openSoundSheet()}
         className="absolute left-1/2 top-4 flex h-10 max-w-[55%] -translate-x-1/2 items-center gap-2 rounded-full bg-black/40 px-4 text-sm font-semibold text-white backdrop-blur-sm"
       >
         <Music className="h-4 w-4 shrink-0" />
@@ -524,7 +647,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
       </div>
 
       {/* Bottom: duration, gallery, record, filters */}
-      <div className="absolute inset-x-0 bottom-0 pb-6">
+      <div className="absolute inset-x-0 bottom-0 pb-[calc(env(safe-area-inset-bottom)+36px)]" data-testid="camera-bottom">
         <div className="mb-4 flex h-8 items-center justify-center">
           {recording ? (
             <span className="flex items-center gap-2 rounded-full bg-black/50 px-3 py-1 text-sm font-bold tabular-nums text-white" data-testid="record-remaining">
@@ -604,55 +727,7 @@ export default function UploadModal({ profileId, onClose, onUploaded }: Props) {
         </div>
       </div>
 
-      {soundOpen && (
-        <div className="absolute inset-0 z-10 flex flex-col justify-end bg-black/50" onClick={() => { stopPreviewAudio(); setSoundOpen(false); }}>
-          <div className="max-h-[75%] overflow-y-auto rounded-t-2xl bg-neutral-900 px-4 pb-6 pt-4 animate-[slideUp_0.25s_ease-out]" onClick={(event) => event.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between">
-              <p className="text-base font-bold text-white">Звук</p>
-              <button onClick={() => { stopPreviewAudio(); setSoundOpen(false); }} aria-label="Закрыть выбор звука">
-                <X className="h-5 w-5 text-neutral-400" />
-              </button>
-            </div>
-
-            <ul className="space-y-2">
-              {BUILT_IN_TRACKS.map((track) => (
-                <li key={track.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl bg-neutral-800 px-3 py-2.5">
-                  <button
-                    onClick={() => togglePreview(track)}
-                    aria-label={previewingId === track.id ? `Остановить «${track.name}»` : `Прослушать «${track.name}»`}
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-black"
-                  >
-                    {previewingId === track.id ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                  </button>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-white">{track.name}</p>
-                    <p className="truncate text-xs text-neutral-400">{track.mood} · 30 с</p>
-                  </div>
-                  <button
-                    onClick={() => pickSound(track)}
-                    className={`flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${sound?.id === track.id ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'}`}
-                  >
-                    {sound?.id === track.id && <Check className="h-3.5 w-3.5" />}
-                    {sound?.id === track.id ? 'Выбран' : 'Выбрать'}
-                  </button>
-                </li>
-              ))}
-            </ul>
-
-            <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-600 py-3 text-sm font-semibold text-white">
-              <Upload className="h-4 w-4" />
-              Загрузить свой аудиофайл
-              <input type="file" accept="audio/*" className="hidden" data-testid="sound-input" onChange={(event) => chooseOwnSound(event.target.files?.[0])} />
-            </label>
-
-            {sound && (
-              <button onClick={() => pickSound(null)} className="mt-3 w-full rounded-xl bg-neutral-800 py-3 text-sm font-semibold text-neutral-300">
-                Убрать звук «{sound.name}»
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      {soundSheet}
     </div>
   );
 }

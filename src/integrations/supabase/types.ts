@@ -393,6 +393,7 @@ export type Database = {
       }
       videos: {
         Row: {
+          audio_url: string | null
           created_at: string
           description: string | null
           id: string
@@ -404,6 +405,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          audio_url?: string | null
           created_at?: string
           description?: string | null
           id?: string
@@ -414,6 +416,7 @@ export type Database = {
           views_count?: number
         }
         Update: {
+          audio_url?: string | null
           created_at?: string
           description?: string | null
           id?: string

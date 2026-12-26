@@ -43,3 +43,28 @@ describe("video filters", () => {
     expect(filterCss(cloud)).toBeUndefined();
   });
 });
+
+describe("sound rules", () => {
+  it("starts with sound on", async () => {
+    const { isMuted } = await import("@/lib/sound");
+    expect(isMuted()).toBe(false);
+  });
+
+  it("gives sound back at the first touch after the browser refused it", async () => {
+    const { isMuted, justUnlocked, setMuted, unlockSound } = await import("@/lib/sound");
+    setMuted(true);
+    unlockSound();
+    expect(isMuted()).toBe(false);
+    expect(justUnlocked()).toBe(true);
+  });
+
+  it("keeps the chosen music volume on the track link", async () => {
+    const { soundSrc, soundVolume, withVolume } = await import("@/lib/tracks");
+    const link = "https://res.cloudinary.com/jqcbfmx0/video/upload/v1/track.mp3";
+    expect(withVolume(link, 100)).toBe(link);
+    expect(withVolume(link, 60)).toBe(`${link}#vol=60`);
+    expect(soundVolume(`${link}#vol=60`)).toBe(0.6);
+    expect(soundVolume(link)).toBe(1);
+    expect(soundSrc(withVolume(withVolume(link, 60), 30))).toBe(link);
+  });
+});

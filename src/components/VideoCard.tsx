@@ -3,7 +3,8 @@ import { Bookmark, Check, Heart, MessageCircle, Music2, Play, Plus } from 'lucid
 import { formatCount } from '@/lib/format';
 import { coverUrl, playbackUrl } from '@/lib/cloudinary';
 import { filterCss } from '@/lib/filters';
-import { setMuted, useMuted } from '@/lib/sound';
+import { justUnlocked, playMusicWith, registerActiveVideo, setMuted, unlockSound, useMuted } from '@/lib/sound';
+import { soundSrc, soundVolume } from '@/lib/tracks';
 import { createTapHandler } from '@/lib/taps';
 import type { Video } from '@/lib/types';
 
@@ -49,6 +50,10 @@ export default function VideoCard({
   const [burst, setBurst] = useState(0);
   const [followAnim, setFollowAnim] = useState<FollowAnim>('idle');
   const wasActive = useRef(false);
+  const userPausedRef = useRef(false);
+  userPausedRef.current = userPaused;
+  // A video with a chosen track plays silently: the track replaces its own sound.
+  const hasMusic = Boolean(video.audio_url);
 
   // Latest values for the tap handler, which is created once.
   const latest = useRef({ liked, video, onLike });
@@ -89,24 +94,42 @@ export default function VideoCard({
       el.muted = true;
       return;
     }
-    if (!wasActive.current) {
+    const fresh = !wasActive.current;
+    if (fresh) {
       wasActive.current = true;
+      userPausedRef.current = false;
       setUserPaused(false);
       try {
         el.currentTime = 0;
       } catch {
         // not seekable yet
       }
+      // Every new slide tries to start with sound, even if the previous one was refused.
+      setMuted(false);
     }
-    el.muted = muted;
-    el.play().catch(() => {
-      // The browser refused to start with sound: fall back to silent playback.
-      if (el.muted) return;
+    el.muted = hasMusic || (!fresh && muted);
+    if (!fresh && userPausedRef.current) return;
+    el.play().catch((error: unknown) => {
+      // The browser refused to start with sound: play silently until the next touch.
+      if (el.muted || !(error instanceof DOMException) || error.name !== 'NotAllowedError') return;
       el.muted = true;
       setMuted(true);
       el.play().catch(() => {});
     });
-  }, [active, muted]);
+  }, [active, muted, hasMusic]);
+
+  // The first touch anywhere gives the video on screen its sound back.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!active || !el) return;
+    return registerActiveVideo({ el, hasMusic, mayPlay: () => !userPausedRef.current });
+  }, [active, hasMusic]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!active || !el || !video.audio_url) return;
+    return playMusicWith(el, soundSrc(video.audio_url), soundVolume(video.audio_url));
+  }, [active, video.audio_url]);
 
   useEffect(() => {
     if (burst === 0) return;
@@ -121,14 +144,9 @@ export default function VideoCard({
   }, [followAnim]);
 
   function handleTap() {
-    if (muted) {
-      // First touch turns the sound on for this and every following video; it does not pause.
-      const el = videoRef.current;
-      if (el) {
-        el.muted = false;
-        void el.play().catch(() => {});
-      }
-      setMuted(false);
+    if (muted) unlockSound();
+    if (justUnlocked()) {
+      // The touch that turned the sound on does not also pause the video.
       taps.tap(true);
       return;
     }
@@ -159,7 +177,7 @@ export default function VideoCard({
         playsInline
         autoPlay
         loop
-        muted={!active || muted}
+        muted={!active || muted || hasMusic}
         preload="auto"
         onLoadedData={(event) => {
           setLoaded(true);

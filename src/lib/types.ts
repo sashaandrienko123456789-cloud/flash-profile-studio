@@ -27,6 +27,7 @@ export type Video = {
   thumb_url: string | null;
   description: string | null;
   music_name: string | null;
+  audio_url: string | null;
   views_count: number;
   created_at: string;
   profiles: {
